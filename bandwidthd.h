@@ -100,6 +100,13 @@ typedef u_int16_t uint16_t;
 #define CONFIG_GRAPHYSCALE YSCALE_LINEAR
 #define CONFIG_NIGHTSTART 0	// Night-shade start hour [0..23]; start==end disables it (default off)
 #define CONFIG_NIGHTEND 0	// Night-shade end hour [0..23]
+// Age-based CDF retention, applied once a day so bandwidthd bounds its own
+// log.<tag>.0.cdf files with no external cron/SIGHUP. One value per graph
+// period, each in that period's natural unit; 0 = keep forever.
+#define CONFIG_CDFKEEP_D 7	// Daily log:   keep this many DAYS
+#define CONFIG_CDFKEEP_W 2	// Weekly log:  keep this many WEEKS
+#define CONFIG_CDFKEEP_M 2	// Monthly log: keep this many MONTHS (30 d)
+#define CONFIG_CDFKEEP_Y 2	// Yearly log:  keep this many YEARS (365 d)
 
 #define LEAD .05	// % Of time to lead the graph
 
@@ -126,6 +133,7 @@ struct config
 	int graph_yscale;	// YSCALE_LINEAR or YSCALE_SQRT
 	int night_start;	// Night-shade start hour [0..23], start==end = off
 	int night_end;		// Night-shade end hour [0..23]
+	unsigned long cdf_keep_secs[4];	// Per-period CDF retention in seconds (tag 1..4); 0 = keep forever
 	int promisc;
 	int extensions;
 	int output_cdf;
@@ -273,6 +281,7 @@ struct IPData	*FindIp(uint32_t ipaddr);
 
 // ************ Writes our IPTable to Disk or to the Ram cache
 void			CommitData(time_t timestamp);
+void			PurgeOldCDF(time_t now, unsigned long keep_secs);
 
 // ************ Creates our Graphs
 void			GraphIp(struct IPDataStore *DataStore, struct SummaryData *SummaryData, time_t timestamp);

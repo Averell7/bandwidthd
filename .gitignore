@@ -1,2 +1,13 @@
 .cproject
 .project
+autom4te.cache/
+config.log
+config.status
+config.h
+Makefile
+configure~
+*.o
+/bandwithd
+/conf.tab.c
+/conf.tab.h
+/conf.l.c

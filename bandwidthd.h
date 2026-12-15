@@ -149,7 +149,11 @@ struct SubnetData
 	{
 	uint32_t ip;
 	uint32_t mask;
-	} SubnetTable[SUBNET_NUM];
+	};
+
+/* Defined in bandwidthd.c */
+extern struct SubnetData SubnetTable[SUBNET_NUM];
+extern struct SubnetData NotSubnetTable[SUBNET_NUM];
 
 struct Statistics
 	{
@@ -173,7 +177,10 @@ struct IPData
 	uint32_t ip;	// Host byte order
 	struct Statistics Send;
 	struct Statistics Receive;
-	} IpTable[IP_NUM];
+	};
+
+/* Defined in bandwidthd.c */
+extern struct IPData IpTable[IP_NUM];
 
 struct SummaryData
 	{
@@ -253,16 +260,16 @@ void IgnoreMonitorSubnet(unsigned int ip, unsigned int mask);
 
 
 // ************ This function converts and IP to a char string
-char inline 	*HostIp2CharIp(unsigned long ipaddr, char *buffer);
+char			*HostIp2CharIp(unsigned long ipaddr, char *buffer);
 
 // ************ This function converts the numbers for each quad into an IP
-inline uint32_t IpAddr(unsigned char q1, unsigned char q2, unsigned char q3, unsigned char q4);
+uint32_t		IpAddr(unsigned char q1, unsigned char q2, unsigned char q3, unsigned char q4);
 
 // ************ This function adds the packet's size to the proper entries in the data structure
-inline void		Credit(struct Statistics *Stats, const struct ip *ip);
+void			Credit(struct Statistics *Stats, const struct ip *ip);
 
 // ************ Finds an IP in our IPTable
-inline struct IPData *FindIp(uint32_t ipaddr);
+struct IPData	*FindIp(uint32_t ipaddr);
 
 // ************ Writes our IPTable to Disk or to the Ram cache
 void			CommitData(time_t timestamp);
@@ -276,7 +283,7 @@ unsigned long long GraphData(gdImagePtr im, gdImagePtr im2, struct IPDataStore *
 
 
 // ************ Misc
-inline void		DstCredit(uint32_t ipaddr, unsigned int psize);
+void			DstCredit(uint32_t ipaddr, unsigned int psize);
 void			MakeIndexPages(int NumGraphs, struct SummaryData *SummaryData[]);
 
 // ************ Pgsql

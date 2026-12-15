@@ -304,6 +304,10 @@ int main(int argc, char **argv)
 	config.graph_yscale = CONFIG_GRAPHYSCALE;
 	config.night_start = CONFIG_NIGHTSTART;
 	config.night_end = CONFIG_NIGHTEND;
+	config.cdf_keep_secs[0] = (unsigned long)CONFIG_CDFKEEP_D * 86400UL;
+	config.cdf_keep_secs[1] = (unsigned long)CONFIG_CDFKEEP_W * 7UL * 86400UL;
+	config.cdf_keep_secs[2] = (unsigned long)CONFIG_CDFKEEP_M * 30UL * 86400UL;
+	config.cdf_keep_secs[3] = (unsigned long)CONFIG_CDFKEEP_Y * 365UL * 86400UL;
 	config.promisc = TRUE;
 	config.extensions = FALSE;
 	config.graph = TRUE;
@@ -764,7 +768,7 @@ void IgnoreMonitorSubnet(unsigned int ip, unsigned int mask)
   NotSubnetCount++;
   }
 
-inline void Credit(struct Statistics *Stats, const struct ip *ip)
+void Credit(struct Statistics *Stats, const struct ip *ip)
 	{
 	unsigned long size;
 	const struct tcphdr *tcp;
@@ -991,6 +995,69 @@ void StoreIPDataInRam(struct IPData IncData[])
 		_StoreIPDataInRam(&IncData[Counter]);
 	}
 
+// Age-based CDF purge: rewrite log.<tag>.0.cdf in place, keeping only records
+// whose timestamp is within keep_secs of 'now'. Called once a day from
+// CommitData, so each process bounds its own CDF log with no external cron or
+// SIGHUP. keep_secs == 0 disables it (keep everything). Records are one per
+// line, "ip,timestamp,..."; the whole line is kept verbatim when its timestamp
+// (second field) is recent enough. Malformed lines are dropped.
+void PurgeOldCDF(time_t now, unsigned long keep_secs)
+	{
+	char logfile[MAX_FILENAME];
+	char tmpfile[MAX_FILENAME];
+	char line[1024];
+	FILE *in, *out;
+	time_t cutoff;
+	unsigned long kept = 0, dropped = 0;
+
+	if (keep_secs == 0)
+		return;
+	cutoff = now - (time_t)keep_secs;
+
+	snprintf(logfile, MAX_FILENAME, "%s/log.%c.0.cdf", config.log_dir, config.tag);
+	snprintf(tmpfile, MAX_FILENAME, "%s/log.%c.0.cdf.tmp", config.log_dir, config.tag);
+
+	in = fopen(logfile, "rt");
+	if (!in)
+		return;	// nothing logged yet
+	out = fopen(tmpfile, "wt");
+	if (!out)
+		{
+		syslog(LOG_ERR, "Cannot open %s to purge old CDF data", tmpfile);
+		fclose(in);
+		return;
+		}
+
+	while (fgets(line, sizeof(line), in))
+		{
+		char *comma = strchr(line, ',');
+		time_t ts;
+		if (!comma)				// malformed line, drop it
+			{ dropped++; continue; }
+		ts = (time_t)strtoul(comma + 1, NULL, 10);
+		if (ts >= cutoff)
+			{ fputs(line, out); kept++; }
+		else
+			dropped++;
+		}
+
+	fclose(in);
+	if (fclose(out) != 0)
+		{
+		syslog(LOG_ERR, "Error writing %s while purging CDF data", tmpfile);
+		unlink(tmpfile);
+		return;
+		}
+	if (rename(tmpfile, logfile) != 0)
+		{
+		syslog(LOG_ERR, "Cannot replace %s with purged CDF data", logfile);
+		unlink(tmpfile);
+		return;
+		}
+	syslog(LOG_INFO, "Purged %s: kept %lu records, dropped %lu older than %lu days",
+		logfile, kept, dropped, keep_secs / 86400UL);
+	}
+
 void CommitData(time_t timestamp)
 	{
 	int MayGraph = FALSE;
@@ -1021,6 +1088,25 @@ void CommitData(time_t timestamp)
 		StoreIPDataInDatabase(IpTable, extension_data);
 	if (config.output_cdf)
 		{
+		// Once-a-day self-purge of this process's CDF log, so the file stays
+		// bounded with no external cron or SIGHUP. Fires on the first commit
+		// after local midnight; retention per period is config.cdf_keep_secs.
+		static int last_purge_yday = -1;
+		{
+		struct tm *lt = localtime(&timestamp);
+		int yday = lt ? lt->tm_yday : -1;
+		int tagidx = config.tag - '1';
+		if (yday >= 0 && tagidx >= 0 && tagidx < 4)
+			{
+			if (last_purge_yday == -1)
+				last_purge_yday = yday;		// arm; never purge on the first run
+			else if (yday != last_purge_yday)
+				{
+				PurgeOldCDF(timestamp, config.cdf_keep_secs[tagidx]);
+				last_purge_yday = yday;
+				}
+			}
+		}
 		// TODO: This needs to be moved into the forked section, but I don't want to 
 		//	deal with that right now (Heavy disk io may make us drop packets)
 		StoreIPDataInCDF(IpTable);
@@ -1219,7 +1305,7 @@ void RecoverDataFromCDF(void)
 // ****** FindIp **********
 // ****** Returns or allocates an Ip's data structure
 
-inline struct IPData *FindIp(uint32_t ipaddr)
+struct IPData *FindIp(uint32_t ipaddr)
 	{
 	unsigned int Counter;
 	static time_t last_error = 0;
@@ -1265,7 +1351,7 @@ inline struct IPData *FindIp(uint32_t ipaddr)
 #endif
 	}
 
-char inline *HostIp2CharIp(unsigned long ipaddr, char *buffer)
+char *HostIp2CharIp(unsigned long ipaddr, char *buffer)
 	{
 	struct in_addr in_addr;
 	char *s;

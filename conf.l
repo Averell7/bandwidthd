@@ -26,6 +26,7 @@ graph_max_rate    { return TOKGRAPHMAXRATE; }
 graph_yscale      { return TOKGRAPHYSCALE; }
 night_start       { return TOKNIGHTSTART; }
 night_end         { return TOKNIGHTEND; }
+keep              { return TOKKEEP; }
 promiscuous        { return TOKPROMISC; }
 output_cdf        { return TOKOUTPUTCDF; }    
 recover_cdf        { return TOKRECOVERCDF; }    

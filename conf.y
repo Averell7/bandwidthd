@@ -36,7 +36,7 @@ int bdconfig_wrap()
 %token TOKJUNK TOKSUBNET TOKNOTSUBNET TOKDEV TOKSLASH TOKSKIPINTERVALS TOKGRAPHCUTOFF TOKDESCRIPTION
 %token TOKPROMISC TOKOUTPUTCDF TOKRECOVERCDF TOKGRAPH TOKNEWLINE TOKFILTER TOKMANAGEMENTURL
 %token TOKMETAREFRESH TOKPGSQLCONNECTSTRING TOKSENSORID TOKHTDOCSDIR TOKLOGDIR TOKEXTENSIONS TOKNAMEFILE
-%token TOKSQLITEFILENAME TOKGRAPHMAXRATE TOKGRAPHYSCALE TOKNIGHTSTART TOKNIGHTEND
+%token TOKSQLITEFILENAME TOKGRAPHMAXRATE TOKGRAPHYSCALE TOKNIGHTSTART TOKNIGHTEND TOKKEEP
 %union
 {
     int number;
@@ -72,6 +72,8 @@ command:
   night_start
   |
   night_end
+  |
+  keep
   |
   promisc
   |
@@ -311,6 +313,17 @@ night_end:
   TOKNIGHTEND NUMBER
   {
   config.night_end = $2;
+  }
+  ;
+
+keep:
+  TOKKEEP NUMBER NUMBER NUMBER NUMBER
+  {
+  // Per-period CDF retention: days, weeks, months (30 d), years (365 d).
+  config.cdf_keep_secs[0] = (unsigned long)$2 * 86400UL;
+  config.cdf_keep_secs[1] = (unsigned long)$3 * 7UL * 86400UL;
+  config.cdf_keep_secs[2] = (unsigned long)$4 * 30UL * 86400UL;
+  config.cdf_keep_secs[3] = (unsigned long)$5 * 365UL * 86400UL;
   }
   ;
 

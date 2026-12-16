@@ -100,6 +100,13 @@ typedef u_int16_t uint16_t;
 #define CONFIG_GRAPHYSCALE YSCALE_LINEAR
 #define CONFIG_NIGHTSTART 0	// Night-shade start hour [0..23]; start==end disables it (default off)
 #define CONFIG_NIGHTEND 0	// Night-shade end hour [0..23]
+// Age-based CDF retention, applied once a day so bandwidthd bounds its own
+// log.<tag>.0.cdf files with no external cron/SIGHUP. One value per graph
+// period, each in that period's natural unit; 0 = keep forever.
+#define CONFIG_CDFKEEP_D 7	// Daily log:   keep this many DAYS
+#define CONFIG_CDFKEEP_W 2	// Weekly log:  keep this many WEEKS
+#define CONFIG_CDFKEEP_M 2	// Monthly log: keep this many MONTHS (30 d)
+#define CONFIG_CDFKEEP_Y 2	// Yearly log:  keep this many YEARS (365 d)
 
 #define LEAD .05	// % Of time to lead the graph
 
@@ -126,6 +133,7 @@ struct config
 	int graph_yscale;	// YSCALE_LINEAR or YSCALE_SQRT
 	int night_start;	// Night-shade start hour [0..23], start==end = off
 	int night_end;		// Night-shade end hour [0..23]
+	unsigned long cdf_keep_secs[4];	// Per-period CDF retention in seconds (tag 1..4); 0 = keep forever
 	int promisc;
 	int extensions;
 	int output_cdf;
@@ -149,7 +157,11 @@ struct SubnetData
 	{
 	uint32_t ip;
 	uint32_t mask;
-	} SubnetTable[SUBNET_NUM];
+	};
+
+/* Defined in bandwidthd.c */
+extern struct SubnetData SubnetTable[SUBNET_NUM];
+extern struct SubnetData NotSubnetTable[SUBNET_NUM];
 
 struct Statistics
 	{
@@ -173,7 +185,10 @@ struct IPData
 	uint32_t ip;	// Host byte order
 	struct Statistics Send;
 	struct Statistics Receive;
-	} IpTable[IP_NUM];
+	};
+
+/* Defined in bandwidthd.c */
+extern struct IPData IpTable[IP_NUM];
 
 struct SummaryData
 	{
@@ -253,19 +268,20 @@ void IgnoreMonitorSubnet(unsigned int ip, unsigned int mask);
 
 
 // ************ This function converts and IP to a char string
-char inline 	*HostIp2CharIp(unsigned long ipaddr, char *buffer);
+char			*HostIp2CharIp(unsigned long ipaddr, char *buffer);
 
 // ************ This function converts the numbers for each quad into an IP
-inline uint32_t IpAddr(unsigned char q1, unsigned char q2, unsigned char q3, unsigned char q4);
+uint32_t		IpAddr(unsigned char q1, unsigned char q2, unsigned char q3, unsigned char q4);
 
 // ************ This function adds the packet's size to the proper entries in the data structure
-inline void		Credit(struct Statistics *Stats, const struct ip *ip);
+void			Credit(struct Statistics *Stats, const struct ip *ip);
 
 // ************ Finds an IP in our IPTable
-inline struct IPData *FindIp(uint32_t ipaddr);
+struct IPData	*FindIp(uint32_t ipaddr);
 
 // ************ Writes our IPTable to Disk or to the Ram cache
 void			CommitData(time_t timestamp);
+void			PurgeOldCDF(time_t now, unsigned long keep_secs);
 
 // ************ Creates our Graphs
 void			GraphIp(struct IPDataStore *DataStore, struct SummaryData *SummaryData, time_t timestamp);
@@ -276,7 +292,7 @@ unsigned long long GraphData(gdImagePtr im, gdImagePtr im2, struct IPDataStore *
 
 
 // ************ Misc
-inline void		DstCredit(uint32_t ipaddr, unsigned int psize);
+void			DstCredit(uint32_t ipaddr, unsigned int psize);
 void			MakeIndexPages(int NumGraphs, struct SummaryData *SummaryData[]);
 
 // ************ Pgsql

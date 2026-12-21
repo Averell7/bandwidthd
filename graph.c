@@ -331,6 +331,170 @@ void PrintTableLine(FILE *stream, struct SummaryData *Data, int Counter)
 			Buffer8); // ICMP
 	}
 
+// Format a rate given in bit/s as "850 kbit/s" or "12.4 Mbit/s".
+static void FormatRate(double bps, char *buf, size_t len)
+	{
+	if (bps >= 1e6)
+		snprintf(buf, len, "%.1f Mbit/s", bps / 1e6);
+	else
+		snprintf(buf, len, "%.0f kbit/s", bps / 1e3);
+	}
+
+// Write now.html: the NOW_TOP hosts with the most traffic during the interval
+// that just ended, as a horizontal bar chart (received and sent stacked).
+// IncData is the table that has just been appended to the daily CDF, so the
+// page shows exactly the latest set of values of that file, with no need to
+// parse it. Entry IP 0 is the total of all hosts. Only the daily process
+// (tag '1') calls this, once per interval. The page is written to a
+// temporary file and renamed so the web server never serves it half-written.
+void MakeNowPage(struct IPData IncData[], unsigned int Count, time_t timestamp)
+	{
+	struct IPData *Top[NOW_TOP];
+	unsigned long long Total, Max = 0, AllHosts = 0;
+	unsigned int Counter, Rank, NumTop = 0;
+	char filename[MAX_FILENAME], tmpname[MAX_FILENAME];
+	char IpBuf[20], NameBuf[255], RateBuf[32], TimeBuf[32];
+	double Seconds = (double) config.interval;
+	FILE *file;
+
+	// Pick the NOW_TOP busiest hosts (insertion into a small sorted array).
+	for (Counter = 0; Counter < Count; Counter++)
+		{
+		Total = IncData[Counter].Send.total + IncData[Counter].Receive.total;
+		if (IncData[Counter].ip == 0)
+			{
+			AllHosts = Total;
+			continue;
+			}
+		if (Total == 0)
+			continue;
+		for (Rank = NumTop; Rank > 0; Rank--)
+			{
+			struct IPData *Prev = Top[Rank-1];
+			if (Prev->Send.total + Prev->Receive.total >= Total)
+				break;
+			if (Rank < NOW_TOP)
+				Top[Rank] = Prev;
+			}
+		if (Rank < NOW_TOP)
+			{
+			Top[Rank] = &IncData[Counter];
+			if (NumTop < NOW_TOP)
+				NumTop++;
+			}
+		}
+	if (NumTop > 0)
+		Max = Top[0]->Send.total + Top[0]->Receive.total;
+
+	snprintf(filename, MAX_FILENAME, "%s/now.html", config.htdocs_dir);
+	snprintf(tmpname, MAX_FILENAME, "%s/now.html.tmp", config.htdocs_dir);
+	if ((file = fopen(tmpname, "wt")) == NULL)
+		{
+		syslog(LOG_ERR, "Failed to open %s", tmpname);
+		return;
+		}
+	strftime(TimeBuf, sizeof(TimeBuf), "%H:%M:%S", localtime(&timestamp));
+
+	fprintf(file, "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">\n");
+	fprintf(file, "<HTML>\n<HEAD><TITLE>Bandwidthd - Top %d now</TITLE>\n", NOW_TOP);
+	fprintf(file, "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=utf-8\">\n");
+	fprintf(file, "<META HTTP-EQUIV=\"REFRESH\" content=\"%llu\">\n", config.interval);
+	fprintf(file, "<META HTTP-EQUIV=\"EXPIRES\" content=\"-1\">\n");
+	fprintf(file, "<META HTTP-EQUIV=\"PRAGMA\" content=\"no-cache\">\n");
+	fprintf(file, "<STYLE type=\"text/css\">\n"
+		"body { font-family: sans-serif; font-size: 10pt; margin: 8px; }\n"
+		"h3 { margin: 0 0 4px 0; }\n"
+		"table { width: 100%%; border-collapse: collapse; }\n"
+		"td { padding: 3px 4px; white-space: nowrap; }\n"
+		"td.bar { width: 55%%; }\n"
+		"span.r, span.s { display: inline-block; height: 14px; vertical-align: middle; }\n"
+		"span.r { background: #3366cc; }\n"
+		"span.s { background: #ff9933; }\n"
+		"small { color: #666; }\n"
+		"</STYLE>\n</HEAD>\n<BODY>\n");
+	fprintf(file, "<H3>Top %d users now</H3>\n", NOW_TOP);
+	FormatRate(AllHosts * 8.0 / Seconds, RateBuf, sizeof(RateBuf));
+	fprintf(file, "<small>Average over the %.0f s ending at %s &mdash; all hosts: %s</small><BR><BR>\n",
+		Seconds, TimeBuf, RateBuf);
+
+	if (NumTop == 0)
+		fprintf(file, "No traffic during the last interval.\n");
+	else
+		{
+		fprintf(file, "<TABLE>\n");
+		for (Rank = 0; Rank < NumTop; Rank++)
+			{
+			struct IPData *Host = Top[Rank];
+			double RecvPct = 100.0 * Host->Receive.total / Max;
+			double SendPct = 100.0 * Host->Send.total / Max;
+
+			HostIp2CharIp(Host->ip, IpBuf);
+			FormatRate((Host->Send.total + Host->Receive.total) * 8.0 / Seconds, RateBuf, sizeof(RateBuf));
+			if (LookupName(Host->ip, NameBuf))
+				fprintf(file, "<TR><TD>%s<BR><small>%s</small></TD>", NameBuf, IpBuf);
+			else
+				fprintf(file, "<TR><TD>%s</TD>", IpBuf);
+			fprintf(file, "<TD class=\"bar\"><span class=\"r\" style=\"width:%.1f%%\"></span>"
+				"<span class=\"s\" style=\"width:%.1f%%\"></span></TD>", RecvPct, SendPct);
+			fprintf(file, "<TD align=right>%s</TD></TR>\n", RateBuf);
+			}
+		fprintf(file, "</TABLE>\n<BR><small><span class=\"r\" style=\"width:12px\"></span> Received "
+			"&nbsp; <span class=\"s\" style=\"width:12px\"></span> Sent</small>\n");
+		}
+	fprintf(file, "</BODY></HTML>\n");
+	fclose(file);
+	if (rename(tmpname, filename) != 0)
+		syslog(LOG_ERR, "Failed to rename %s to %s", tmpname, filename);
+	}
+
+// Print "- Daily -- Weekly -- Monthly -- Yearly -" next to a host title.
+// Each link jumps straight to the same host's graphs on the page of the
+// other period: the subnet page holding the host (every host above the
+// graph cutoff is drawn there), or the Top 20 page for the Total row or a
+// host outside every configured subnet. The current period is shown
+// without a link so the reader can see which one is displayed.
+static void PrintPeriodLinks(FILE *file, uint32_t IP, const char *Anchor)
+	{
+	static const char *Names[4] = { "Daily", "Weekly", "Monthly", "Yearly" };
+	char Page[MAX_FILENAME];
+	char SubnetIp[20];
+	int Subnet = -1;
+	unsigned int Idx;
+	int Counter;
+	char Tag;
+
+	if (IP != 0)
+		for (Idx = 0; Idx < SubnetCount; Idx++)
+			if (SubnetTable[Idx].ip == (IP & SubnetTable[Idx].mask))
+				{
+				Subnet = (int)Idx;
+				break;
+				}
+	if (Subnet >= 0)
+		HostIp2CharIp(SubnetTable[Subnet].ip, SubnetIp);
+
+	fprintf(file, "<SPAN style=\"font-size:medium; font-weight:normal; margin-left:2em\">-");
+	for (Counter = 0; Counter < 4; Counter++)
+		{
+		Tag = '1' + Counter;
+		if (Counter > 0)
+			fprintf(file, " --");
+		if (Tag == config.tag)
+			{
+			fprintf(file, " <B>%s</B>", Names[Counter]);
+			continue;
+			}
+		if (Subnet >= 0)
+			snprintf(Page, sizeof(Page), "Subnet-%c-%s.html", Tag, SubnetIp);
+		else if (Tag == '1')
+			snprintf(Page, sizeof(Page), "index.html");
+		else
+			snprintf(Page, sizeof(Page), "index%c.html", Tag);
+		fprintf(file, " <a href=\"%s#%s-%c\">%s</a>", Page, Anchor, Tag, Names[Counter]);
+		}
+	fprintf(file, " -</SPAN>");
+	}
+
 void MakeIndexPages(int NumIps, struct SummaryData *SummaryData[])
 	{
 	int SubnetCounter;
@@ -392,7 +556,7 @@ void MakeIndexPages(int NumIps, struct SummaryData *SummaryData[])
 	fprintf(file, "</HEAD>\n<BODY vlink=blue>\n%s<br>\n<center><img src=\"logo.gif\" ALT=\"Logo\"><BR>\n", ctime(&WriteTime));
 	fprintf(file, "Programmed by David Hinkle, Commissioned by <a href=\"http://www.derbytech.com\">DerbyTech</a> wireless networking.<BR>");
 	fprintf(file, "<BR>\n - <a href=\"index.html\">Daily</a> -- <a href=\"index2.html\">Weekly</a> -- ");
-	fprintf(file, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a> - <BR>\n");
+	fprintf(file, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a> -- " NOW_LINK " - <BR>\n");
 
 	fprintf(file, "<BR>\nPick a Subnet:<BR>\n");	
 	if (config.tag == '1')
@@ -433,7 +597,9 @@ void MakeIndexPages(int NumIps, struct SummaryData *SummaryData[])
 				HostIp2CharIp(SummaryData[Counter]->IP, Buffer1);
 				rdns(HostName, SummaryData[Counter]->IP);
 				}
-			fprintf(file, "<a name=\"%s-%c\"></a><H1><a href=\"#top\">(Top)</a> %s - %s</H1><BR>\nSend:<br>\n<img src=%s-%c-S.png ALT=\"Sent traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\nReceived:<br>\n<img src=%s-%c-R.png ALT=\"Sent traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\n<BR>\n", Buffer1, config.tag, Buffer1, HostName, Buffer1, config.tag, Buffer1, Buffer1, config.tag, Buffer1);
+			fprintf(file, "<a name=\"%s-%c\"></a><H1><a href=\"#top\">(Top)</a> %s - %s", Buffer1, config.tag, Buffer1, HostName);
+			PrintPeriodLinks(file, SummaryData[Counter]->IP, Buffer1);
+			fprintf(file, "</H1><BR>\nSend:<br>\n<img src=%s-%c-S.png ALT=\"Sent traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\nReceived:<br>\n<img src=%s-%c-R.png ALT=\"Sent traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\n<BR>\n", Buffer1, config.tag, Buffer1, Buffer1, config.tag, Buffer1);
 			}
 
 	fprintf(file, "</BODY></HTML>\n");
@@ -466,7 +632,7 @@ void MakeIndexPages(int NumIps, struct SummaryData *SummaryData[])
 		fprintf(file, "Programmed by David Hinkle, Commissioned by <a href=\"http://www.derbytech.com\">DerbyTech</a> wireless networking.<BR>\n");
 
 		fprintf(file, "<BR>\n - <a href=\"index.html\">Daily</a> -- <a href=\"index2.html\">Weekly</a> -- ");
-		fprintf(file, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a> - <BR>\n");
+		fprintf(file, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a> -- " NOW_LINK " - <BR>\n");
 
 		fprintf(file, "<BR>\nPick a Subnet:<BR>\n");
 		if (config.tag == '1')
@@ -505,7 +671,9 @@ void MakeIndexPages(int NumIps, struct SummaryData *SummaryData[])
 					{
 					HostIp2CharIp(SummaryData[Counter]->IP, Buffer1);
 					rdns(HostName, SummaryData[Counter]->IP);
-					fprintf(file, "<a name=\"%s-%c\"></a><H1><a href=\"#top\">(Top)</a> %s - %s</H1><BR>\nSend:<br>\n<img src=%s-%c-S.png ALT=\"Sent traffic graph for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\nReceived:<br>\n<img src=%s-%c-R.png ALT=\"Received traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\n<BR>\n", Buffer1, config.tag, Buffer1, HostName, Buffer1, config.tag, Buffer1, Buffer1, config.tag, Buffer1);
+					fprintf(file, "<a name=\"%s-%c\"></a><H1><a href=\"#top\">(Top)</a> %s - %s", Buffer1, config.tag, Buffer1, HostName);
+					PrintPeriodLinks(file, SummaryData[Counter]->IP, Buffer1);
+					fprintf(file, "</H1><BR>\nSend:<br>\n<img src=%s-%c-S.png ALT=\"Sent traffic graph for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\nReceived:<br>\n<img src=%s-%c-R.png ALT=\"Received traffic for %s\"><BR>\n<img src=legend.gif ALT=\"Legend\"><br>\n<BR>\n", Buffer1, config.tag, Buffer1, Buffer1, config.tag, Buffer1);
 					}
 				}
 			}

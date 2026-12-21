@@ -101,7 +101,7 @@ void bd_CollectingData()
 			fprintf(index, "<META HTTP-EQUIV=\"PRAGMA\" content=\"no-cache\">\n");
 			fprintf(index, "</HEAD>\n<BODY><center><img src=\"logo.gif\" ALT=\"Logo\"><BR>\n");
 			fprintf(index, "<BR>\n - <a href=\"index.html\">Daily</a> -- <a href=\"index2.html\">Weekly</a> -- ");
-			fprintf(index, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a><BR>\n");
+			fprintf(index, "<a href=\"index3.html\">Monthly</a> -- <a href=\"index4.html\">Yearly</a> -- " NOW_LINK "<BR>\n");
 			fprintf(index, "</CENTER><BR>bandwidthd has nothing to graph.  This message should be replaced by graphs in a few minutes.	If it's not, please see the section titled \"Known Bugs and Troubleshooting\" in the README");		
 			fprintf(index, "</BODY></HTML>\n");
 			fclose(index);
@@ -1142,6 +1142,9 @@ void CommitData(time_t timestamp)
 			RotateLogs = FALSE;
 			}
 		}
+	// Latest interval as a "top users now" pop-up (daily process only)
+	if (config.graph && config.tag == '1')
+		MakeNowPage(IpTable, IpCount, timestamp);
 	if (config.graph)
 		{
 		StoreIPDataInRam(IpTable);

@@ -72,6 +72,12 @@ typedef u_int16_t uint16_t;
 
 #define BUILD 17
 
+// "Top users now" pop-up: number of hosts shown, and the link that opens it
+// from the period navigation line of every page.
+#define NOW_TOP 5
+#define NOW_STR_(x) #x
+#define NOW_STR(x) NOW_STR_(x)
+#define NOW_LINK "<a href=\"now.html\" onclick=\"window.open('now.html', 'bwnow', 'width=560,height=300'); return false;\">Top " NOW_STR(NOW_TOP) " now</a>"
 #define IP_NUM 256*256			// TODO: Do this dynamicly to save ram and/or scale bigger
 #define SUBNET_NUM 100
 
@@ -294,6 +300,7 @@ unsigned long long GraphData(gdImagePtr im, gdImagePtr im2, struct IPDataStore *
 // ************ Misc
 void			DstCredit(uint32_t ipaddr, unsigned int psize);
 void			MakeIndexPages(int NumGraphs, struct SummaryData *SummaryData[]);
+void			MakeNowPage(struct IPData IncData[], unsigned int Count, time_t timestamp);
 
 // ************ Pgsql
 void pgsqlStoreIPData(struct IPData IncData[], struct extensions *);
